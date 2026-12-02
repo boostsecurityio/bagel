@@ -47,10 +47,10 @@ func NewCloudCredentialsDetector() *CloudCredentialsDetector {
 			},
 			{
 				Regex: regexp.MustCompile(
-					`((?:aws_secret_access_key|secret_access_key|SecretAccessKey)["\s:=]+)[A-Za-z0-9+/]{40}`),
+					`((?:aws_secret_access_key|secret_access_key|SecretAccessKey|AWS_SECRET_ACCESS_KEY)["\s:=]+)[A-Za-z0-9+/]{40}`),
 				Replacement: `${1}[REDACTED-aws-secret-key]`,
 				Label:       "REDACTED-aws-secret-key",
-				Prefixes:    []string{"aws_secret_access_key", "secret_access_key", "SecretAccessKey"},
+				Prefixes:    []string{"aws_secret_access_key", "secret_access_key", "SecretAccessKey", "AWS_SECRET_ACCESS_KEY"},
 			},
 			{
 				Regex: regexp.MustCompile(
@@ -115,7 +115,7 @@ func NewCloudCredentialsDetector() *CloudCredentialsDetector {
 
 			// AWS Secret Access Key (labeled)
 			{
-				regex:       regexp.MustCompile(`(?:aws_secret_access_key|secret_access_key|SecretAccessKey)["\s:=]+([A-Za-z0-9+/]{40})`),
+				regex:       regexp.MustCompile(`(?:aws_secret_access_key|secret_access_key|SecretAccessKey|AWS_SECRET_ACCESS_KEY)["\s:=]+([A-Za-z0-9+/]{40})`),
 				tokenType:   "aws-secret-access-key",
 				description: "AWS Secret Access Key",
 				title:       "AWS Secret Access Key Detected",
