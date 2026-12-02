@@ -206,10 +206,38 @@ func TestCloudCredentialsDetector_Redact_AWSSecretKey(t *testing.T) {
 	t.Parallel()
 	d := NewCloudCredentialsDetector()
 
-	input := "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-	out, counts := d.Redact(input)
-	assert.Equal(t, "aws_secret_access_key = [REDACTED-aws-secret-key]", out)
-	assert.Equal(t, 1, counts["REDACTED-aws-secret-key"])
+	const secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "lowercase label",
+			input: "aws_secret_access_key = " + secret,
+			want:  "aws_secret_access_key = [REDACTED-aws-secret-key]",
+		},
+		{
+			name:  "uppercase env var",
+			input: "AWS_SECRET_ACCESS_KEY=" + secret,
+			want:  "AWS_SECRET_ACCESS_KEY=[REDACTED-aws-secret-key]",
+		},
+		{
+			name:  "uppercase quoted export",
+			input: `export AWS_SECRET_ACCESS_KEY="` + secret + `"`,
+			want:  `export AWS_SECRET_ACCESS_KEY="[REDACTED-aws-secret-key]"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out, counts := d.Redact(tt.input)
+			assert.Equal(t, tt.want, out)
+			assert.Equal(t, 1, counts["REDACTED-aws-secret-key"])
+		})
+	}
 }
 
 func TestJWTDetector_Redact(t *testing.T) {
