@@ -6,3 +6,4 @@ GuillaumeRoss - Guillaume Ross
 c0tton-fluff - Michal Ambrozkiewicz
 tveronezi - Thiago Veronezi
 stlef14 - Stephan Lefrancois
+Tyagiquamar - Mohd Quamar Tyagi

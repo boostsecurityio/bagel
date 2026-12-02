@@ -96,6 +96,20 @@ func (d *HTTPAuthDetector) Name() string {
 	return "http-authentication"
 }
 
+// envVarRefPattern matches shell-style environment variable references used as
+// URL password placeholders, such as $VAR, ${VAR}, or $(cmd).
+var envVarRefPattern = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]+\}|\([^)]*\))$`)
+
+// isEnvVarCredential reports whether a basic-auth-url match uses an
+// environment variable reference instead of a literal password. The password
+// capture group is match[2]; match[1] is the username.
+func isEnvVarCredential(pattern *tokenPattern, match []string) bool {
+	if pattern.tokenType != "basic-auth-url" || len(match) < 3 {
+		return false
+	}
+	return envVarRefPattern.MatchString(match[2])
+}
+
 // Detect scans content for HTTP authentication credentials and returns findings
 func (d *HTTPAuthDetector) Detect(content string, ctx *models.DetectionContext) []models.Finding {
 	var findings []models.Finding
@@ -104,7 +118,7 @@ func (d *HTTPAuthDetector) Detect(content string, ctx *models.DetectionContext) 
 	for _, pattern := range d.authPatterns {
 		matches := pattern.regex.FindAllStringSubmatch(content, -1)
 		for _, match := range matches {
-			if len(match) > 1 {
+			if len(match) > 1 && !isEnvVarCredential(pattern, match) {
 				// Extract the credential from the capture group
 				credential := match[1]
 				findings = append(findings, d.createFinding(credential, pattern, ctx))
