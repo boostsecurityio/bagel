@@ -299,6 +299,40 @@ func TestHTTPAuthDetector_DetectBasicAuthURL(t *testing.T) {
 			content:      `https://username:pw@example.com`,
 			shouldDetect: false,
 		},
+		{
+			name:         "Environment variable as password",
+			content:      `git remote set-url origin https://talgarr:$GITHUB_TOKEN@github.com/org/repo.git`,
+			shouldDetect: false,
+		},
+		{
+			name:         "Braced environment variable as password",
+			content:      `https://user:${API_TOKEN}@api.example.com`,
+			shouldDetect: false,
+		},
+		{
+			name:         "Environment variable with default as password",
+			content:      `https://user:${TOKEN:-fallback}@api.example.com`,
+			shouldDetect: false,
+		},
+		{
+			name:         "Command substitution as password",
+			content:      `https://user:$(whoami)@api.example.com`,
+			shouldDetect: false,
+		},
+		{
+			name:          "Literal password containing dollar sign still detected",
+			content:       `https://user:pa$$w0rd123@example.com`,
+			shouldDetect:  true,
+			expectedCount: 1,
+			expectedID:    "http-auth-basic-auth-url",
+		},
+		{
+			name:          "Password with env var prefix still detected",
+			content:       `https://user:secret$TOKEN@example.com`,
+			shouldDetect:  true,
+			expectedCount: 1,
+			expectedID:    "http-auth-basic-auth-url",
+		},
 	}
 
 	for _, tt := range tests {
