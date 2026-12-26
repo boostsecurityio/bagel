@@ -7,8 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"regexp"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
@@ -77,60 +77,46 @@ func (p *IaCProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		return nil, nil
 	}
 
+	credentials := p.fileIndex.Get("terraform_credentials")
 	var findings []models.Finding
+	errs := make([]error, 0, len(credentials))
 
-	for _, path := range p.fileIndex.Get("terraform_credentials") {
-		findings = append(findings, p.processTerraformCredentials(ctx, path)...)
+	for _, path := range credentials {
+		fileFindings, err := p.processTerraformCredentials(ctx, path)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 	// tfvars / tfstate / helm files all benefit from the same
 	// line-scan-then-fall-through-to-registry approach. Existing
 	// detectors (cloud creds, JWT, generic API key, DB connection
 	// strings, slack/stripe/twilio) cover the secret shapes.
 	for _, path := range p.fileIndex.Get("terraform_vars") {
-		findings = append(findings, p.scanThroughRegistry(ctx, path)...)
+		fileFindings, err := p.scanThroughRegistry(ctx, path)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 	for _, path := range p.fileIndex.Get("terraform_state") {
-		findings = append(findings, p.scanThroughRegistry(ctx, path)...)
+		fileFindings, err := p.scanThroughRegistry(ctx, path)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 	for _, path := range p.fileIndex.Get("helm_repositories") {
-		findings = append(findings, p.processHelmRepositories(ctx, path)...)
+		fileFindings, err := p.processHelmRepositories(ctx, path)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
-}
-
-// readBounded reads a file but caps it at maxFileSize. Returns nil if
-// the file is missing or oversized; logs at debug in both cases.
-func (p *IaCProbe) readBounded(ctx context.Context, path string) []byte {
-	info, err := os.Stat(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot stat IaC file")
-		return nil
-	}
-	if info.Size() > p.maxFileSize {
-		log.Ctx(ctx).Debug().
-			Str("file", path).
-			Int64("size_bytes", info.Size()).
-			Int64("max_size_bytes", p.maxFileSize).
-			Msg("Skipping oversized IaC file")
-		return nil
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot read IaC file")
-		return nil
-	}
-	return content
+	return findings, errors.Join(errs...)
 }
 
 // scanThroughRegistry feeds every line of a file to the detector
 // registry. Used for free-form IaC content (tfvars, tfstate) where
 // secrets show up as embedded strings caught by the existing
 // detectors.
-func (p *IaCProbe) scanThroughRegistry(ctx context.Context, path string) []models.Finding {
-	content := p.readBounded(ctx, path)
+func (p *IaCProbe) scanThroughRegistry(ctx context.Context, path string) ([]models.Finding, error) {
+	content, err := readSmallFile(ctx, path, p.maxFileSize)
 	if content == nil {
-		return nil
+		return nil, err
 	}
 	return scanReaderLines(ctx, "file:"+path, bytes.NewReader(content), p.Name(), p.detectorRegistry, int(p.maxFileSize)+1)
 }
@@ -159,10 +145,10 @@ var terraformrcCredsRegex = regexp.MustCompile(
 // processTerraformCredentials emits a finding per Terraform Cloud /
 // Enterprise host with a stored API token. JSON is preferred; HCL is a
 // best-effort fallback.
-func (p *IaCProbe) processTerraformCredentials(ctx context.Context, path string) []models.Finding {
-	content := p.readBounded(ctx, path)
+func (p *IaCProbe) processTerraformCredentials(ctx context.Context, path string) ([]models.Finding, error) {
+	content, err := readSmallFile(ctx, path, p.maxFileSize)
 	if content == nil {
-		return nil
+		return nil, err
 	}
 
 	// JSON form first — it's authoritative.
@@ -175,7 +161,7 @@ func (p *IaCProbe) processTerraformCredentials(ctx context.Context, path string)
 			}
 			findings = append(findings, p.terraformCredentialFinding(path, host, entry.Token, "json"))
 		}
-		return findings
+		return findings, nil
 	}
 
 	// HCL fallback — terraform CLI itself accepts both formats.
@@ -188,7 +174,7 @@ func (p *IaCProbe) processTerraformCredentials(ctx context.Context, path string)
 		}
 		findings = append(findings, p.terraformCredentialFinding(path, host, token, "hcl"))
 	}
-	return findings
+	return findings, nil
 }
 
 func (p *IaCProbe) terraformCredentialFinding(path, host, token, format string) models.Finding {
@@ -232,15 +218,15 @@ type helmRepositoriesDoc struct {
 // processHelmRepositories emits a finding per Helm repo entry that has
 // a non-empty password. Plain `name + url` entries (the public-chart
 // case) are silently skipped.
-func (p *IaCProbe) processHelmRepositories(ctx context.Context, path string) []models.Finding {
-	content := p.readBounded(ctx, path)
+func (p *IaCProbe) processHelmRepositories(ctx context.Context, path string) ([]models.Finding, error) {
+	content, err := readSmallFile(ctx, path, p.maxFileSize)
 	if content == nil {
-		return nil
+		return nil, err
 	}
 	var doc helmRepositoriesDoc
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot parse Helm repositories.yaml")
-		return nil
+		return nil, nil
 	}
 	findings := make([]models.Finding, 0, len(doc.Repositories))
 	for _, r := range doc.Repositories {
@@ -268,7 +254,7 @@ func (p *IaCProbe) processHelmRepositories(ctx context.Context, path string) []m
 			},
 		})
 	}
-	return findings
+	return findings, nil
 }
 
 // tokenPrefix returns the first <= 8 characters of a token. Useful for

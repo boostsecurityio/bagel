@@ -5,6 +5,7 @@ package probe
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -95,6 +96,10 @@ func (p *GHProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	// Check for leftover credentials regardless of gh auth status.
 	if runtime.GOOS == "darwin" {
 		findings = append(findings, p.checkKeychainLeftover(ctx, ghAuthenticated)...)
+	}
+
+	if err := ctx.Err(); err != nil && !ghAuthenticated {
+		return findings, fmt.Errorf("check gh authentication: %w", err)
 	}
 
 	return findings, nil

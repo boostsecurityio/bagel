@@ -396,7 +396,8 @@ func TestSSHProbe_ProcessSSHKey_SkipPublicKeys(t *testing.T) {
 	probe := NewSSHProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process public key
-	findings := probe.processSSHKey(ctx, pubKeyPath)
+	findings, err := probe.processSSHKey(ctx, pubKeyPath)
+	require.NoError(t, err)
 
 	// Should not detect anything for public keys
 	assert.Empty(t, findings)

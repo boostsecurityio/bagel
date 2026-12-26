@@ -492,7 +492,8 @@ func TestGitProbe_ScanCredentialFiles(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	findings := probe.scanCredentialFiles(ctx)
+	findings, err := probe.scanCredentialFiles(ctx)
+	require.NoError(t, err)
 
 	assert.NotEmpty(t, findings, "Should detect credentials in git-credentials file")
 
@@ -514,7 +515,8 @@ func TestGitProbe_ScanCredentialFilesNoFileIndex(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	findings := probe.scanCredentialFiles(ctx)
+	findings, err := probe.scanCredentialFiles(ctx)
+	require.NoError(t, err)
 	assert.Empty(t, findings)
 }
 
@@ -531,6 +533,7 @@ func TestGitProbe_ScanCredentialFilesMissing(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	findings := probe.scanCredentialFiles(ctx)
+	findings, err := probe.scanCredentialFiles(ctx)
+	require.NoError(t, err)
 	assert.Empty(t, findings)
 }

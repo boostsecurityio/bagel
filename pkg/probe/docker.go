@@ -7,8 +7,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
@@ -67,6 +67,7 @@ func (p *DockerProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	}
 
 	var findings []models.Finding
+	var errs []error
 	for _, src := range []struct {
 		patternName string
 		runtime     string
@@ -76,10 +77,12 @@ func (p *DockerProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		{"helm_oci_registry", "helm"},
 	} {
 		for _, path := range p.fileIndex.Get(src.patternName) {
-			findings = append(findings, p.processConfig(ctx, path, src.runtime)...)
+			fileFindings, err := p.processConfig(ctx, path, src.runtime)
+			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // dockerConfigDoc is the minimum subset of docker config.json + podman
@@ -99,14 +102,10 @@ type dockerConfigDoc struct {
 // per host that has an inline credential. The runtime arg ("docker" /
 // "podman") goes into metadata so users can tell which CLI owns the
 // file when the two configs are both present.
-func (p *DockerProbe) processConfig(ctx context.Context, path, runtimeName string) []models.Finding {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", path).
-			Msg("Cannot read docker config")
-		return nil
+func (p *DockerProbe) processConfig(ctx context.Context, path, runtimeName string) ([]models.Finding, error) {
+	content, err := readFile(ctx, path, maxConfigSize)
+	if content == nil {
+		return nil, err
 	}
 
 	var doc dockerConfigDoc
@@ -115,7 +114,7 @@ func (p *DockerProbe) processConfig(ctx context.Context, path, runtimeName strin
 			Err(err).
 			Str("file", path).
 			Msg("Cannot parse docker config JSON")
-		return nil
+		return nil, nil
 	}
 
 	var findings []models.Finding
@@ -127,7 +126,7 @@ func (p *DockerProbe) processConfig(ctx context.Context, path, runtimeName strin
 			findings = append(findings, p.findingFromIdentityToken(path, runtimeName, host, entry.IdentityToken)...)
 		}
 	}
-	return findings
+	return findings, nil
 }
 
 // findingFromAuth emits the inline-basic-auth finding plus any

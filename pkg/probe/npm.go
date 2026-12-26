@@ -6,8 +6,8 @@ package probe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
@@ -77,37 +77,35 @@ func (p *NPMProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		Msg("Found NPM/Yarn config files")
 
 	// Process each config file
+	errs := make([]error, 0, len(allConfigFiles))
 	for _, filePath := range allConfigFiles {
-		fileFindings := p.processConfigFile(ctx, filePath)
+		fileFindings, err := p.processConfigFile(ctx, filePath)
 		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // processConfigFile reads and analyzes a single NPM/Yarn config file. The
 // whole-file read drives misconfiguration parsing; secret detection runs
 // line-by-line so findings carry a line number (.npmrc and .yarnrc are
 // KEY=VALUE per line).
-func (p *NPMProbe) processConfigFile(ctx context.Context, filePath string) []models.Finding {
-	findings := make([]models.Finding, 0, 4)
-
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", filePath).
-			Msg("Cannot read NPM config file")
-		return findings
+func (p *NPMProbe) processConfigFile(ctx context.Context, filePath string) ([]models.Finding, error) {
+	content, err := readFile(ctx, filePath, maxConfigSize)
+	if content == nil {
+		return nil, err
 	}
 
+	findings := make([]models.Finding, 0, 4)
 	configMap := parseNPMConfig(string(content))
 	findings = append(findings, p.checkNPMConfig(filePath, configMap)...)
 	// Scan from the in-memory bytes we just read for parsing — avoids
 	// reopening the file a second time.
-	findings = append(findings, scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), p.Name(), p.detectorRegistry, 0)...)
+	secrets, err := scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), p.Name(), p.detectorRegistry, 0)
+	findings = append(findings, secrets...)
 
-	return findings
+	return findings, err
 }
 
 // parseNPMConfig parses NPM/Yarn config into a map

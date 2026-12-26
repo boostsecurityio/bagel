@@ -7,8 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
-	"io"
-	"os"
+	"errors"
 	"strings"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
@@ -16,6 +15,10 @@ import (
 	"github.com/boostsecurityio/bagel/pkg/models"
 	"github.com/rs/zerolog/log"
 )
+
+// maxWorkspaceSize is above maxConfigSize because workspace files hold editor
+// history and grow with use.
+const maxWorkspaceSize = 16 * 1024 * 1024
 
 // JetBrainsProbe checks JetBrains project files for secrets
 type JetBrainsProbe struct {
@@ -74,37 +77,24 @@ func (p *JetBrainsProbe) Execute(ctx context.Context) ([]models.Finding, error) 
 		Msg("Found JetBrains files")
 
 	// Process each JetBrains workspace file
+	errs := make([]error, 0, len(workspaceFiles))
 	for _, workspacePath := range workspaceFiles {
-		fileFindings := p.processWorkspaceFile(ctx, workspacePath)
+		fileFindings, err := p.processWorkspaceFile(ctx, workspacePath)
 		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // processWorkspaceFile reads and scans a JetBrains workspace file for secrets
-func (p *JetBrainsProbe) processWorkspaceFile(ctx context.Context, workspacePath string) []models.Finding {
+func (p *JetBrainsProbe) processWorkspaceFile(ctx context.Context, workspacePath string) ([]models.Finding, error) {
+	data, err := readFile(ctx, workspacePath, maxWorkspaceSize)
+	if data == nil {
+		return nil, err
+	}
+
 	var findings []models.Finding
-
-	// Open the file
-	file, err := os.Open(workspacePath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", workspacePath).
-			Msg("Cannot open JetBrains workspace file")
-		return findings
-	}
-	defer file.Close()
-
-	data, err := io.ReadAll(file)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", workspacePath).
-			Msg("Cannot read JetBrains workspace file")
-		return findings
-	}
 
 	type EnvironmentVariable struct {
 		XMLName xml.Name `xml:"env"`
@@ -148,7 +138,7 @@ func (p *JetBrainsProbe) processWorkspaceFile(ctx context.Context, workspacePath
 			Err(err).
 			Str("file", workspacePath).
 			Msg("Cannot unmarshal JetBrains workspace file")
-		return findings
+		return findings, nil
 	}
 
 	if project.Version != 4 {
@@ -189,7 +179,7 @@ func (p *JetBrainsProbe) processWorkspaceFile(ctx context.Context, workspacePath
 		}
 	}
 
-	return findings
+	return findings, nil
 }
 
 // xmlValueLine returns the 1-based line where value first appears in the raw

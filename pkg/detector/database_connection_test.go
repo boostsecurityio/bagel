@@ -179,6 +179,35 @@ func TestDatabaseConnectionDetector_Redact(t *testing.T) {
 	}
 }
 
+func TestDatabaseConnectionDetector_ReportsWhatRedactLeavesBehind(t *testing.T) {
+	det := NewDatabaseConnectionDetector()
+
+	tests := []struct {
+		name     string
+		input    string
+		leftover string
+	}{
+		{
+			name:     "password with an at sign",
+			input:    `postgres://u:p@ss@db.example.com/app`,
+			leftover: "ss@db.example.com",
+		},
+		{
+			name:     "second URL after an escaped newline",
+			input:    `redis://:pw1@cache.example.com:6379\nDATABASE_URL=postgres://u:pw2@db.example.com/app`,
+			leftover: "pw2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			redacted, _ := det.Redact(tt.input)
+			require.Contains(t, redacted, tt.leftover)
+			assert.NotEmpty(t, det.Detect(redacted, testCtx("file:/history")))
+		})
+	}
+}
+
 func TestDatabaseConnectionDetector_Name(t *testing.T) {
 	assert.Equal(t, "database-connection-string", NewDatabaseConnectionDetector().Name())
 }

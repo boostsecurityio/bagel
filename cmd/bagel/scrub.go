@@ -112,14 +112,14 @@ func runScrub(cmd *cobra.Command, _ []string) error {
 	registry := newScrubRegistry()
 
 	// Resolve target files
-	files, err := resolveScrubFiles(cmd, registry)
+	targets, err := resolveScrubFiles(cmd, registry)
 	if err != nil {
 		return err
 	}
 
 	// Phase 1: Preview
 	previewResult, err := scrubber.Preview(ctx, scrubber.PreviewInput{
-		Files:    files,
+		Files:    targets.files,
 		Registry: registry,
 	})
 	if err != nil {
@@ -128,9 +128,29 @@ func runScrub(cmd *cobra.Command, _ []string) error {
 
 	fmt.Print("\n" + scopeWarning + "\n")
 	printPreviewSummary(previewResult)
+	if len(targets.tooRecent) > 0 {
+		fmt.Println("Secrets found in files that changed too recently to scrub (see --grace-minutes); not every kind of secret can be redacted:")
+		for _, f := range targets.tooRecent {
+			fmt.Printf("  %s\n", f)
+		}
+		fmt.Println()
+	}
+	if len(targets.failedProbes) > 0 {
+		fmt.Printf("Not everything was checked, see the warnings of: %s\n\n", strings.Join(targets.failedProbes, ", "))
+	}
 
 	if previewResult.Redactions == 0 {
-		fmt.Println("Nothing to scrub.")
+		unread := len(previewResult.Unread)
+		switch {
+		case scrubFile != "" && unread > 0:
+			return fmt.Errorf("%d file(s) could not be checked", unread)
+		case len(targets.tooRecent) > 0:
+			fmt.Println("No files were modified.")
+		case unread > 0 || len(targets.failedProbes) > 0:
+			fmt.Println("Nothing to scrub in what was checked.")
+		default:
+			fmt.Println("Nothing to scrub.")
+		}
 		return nil
 	}
 
@@ -173,22 +193,30 @@ func runScrub(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// scrubTargets holds the files to scrub, the files with findings that the grace
+// period holds back, and the names of the probes that returned an error.
+type scrubTargets struct {
+	files        []string
+	tooRecent    []string
+	failedProbes []string
+}
+
 // resolveScrubFiles determines which files to scrub. When --file is set, it
 // targets that single file. Otherwise it runs the scan pipeline (FileIndex +
 // probes) and extracts file paths from findings.
-func resolveScrubFiles(cmd *cobra.Command, registry *detector.Registry) ([]string, error) {
+func resolveScrubFiles(cmd *cobra.Command, registry *detector.Registry) (scrubTargets, error) {
 	if scrubFile != "" {
 		if _, err := os.Stat(scrubFile); err != nil {
-			return nil, fmt.Errorf("file not found: %s", scrubFile)
+			return scrubTargets{}, fmt.Errorf("file not found: %s", scrubFile)
 		}
-		return []string{scrubFile}, nil
+		return scrubTargets{files: []string{scrubFile}}, nil
 	}
 
 	ctx := cmd.Context()
 
 	cfg, err := config.Load(cfgFile)
 	if err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
+		return scrubTargets{}, fmt.Errorf("load config: %w", err)
 	}
 
 	// scrub deliberately omits the AI credentials probe: tools like opencode,
@@ -209,13 +237,12 @@ func resolveScrubFiles(cmd *cobra.Command, registry *detector.Registry) ([]strin
 
 	result, err := col.Collect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("scan: %w", err)
+		return scrubTargets{}, fmt.Errorf("scan: %w", err)
 	}
 
-	files := uniqueFilePaths(result.Findings)
-	files = filterByGracePeriod(files, scrubGraceMinutes)
+	files, tooRecent := splitByGracePeriod(uniqueFilePaths(result.Findings), scrubGraceMinutes)
 
-	return files, nil
+	return scrubTargets{files: files, tooRecent: tooRecent, failedProbes: result.FailedProbes}, nil
 }
 
 // uniqueFilePaths extracts deduplicated file paths from findings.
@@ -247,15 +274,16 @@ func uniqueFilePaths(findings []models.Finding) []string {
 	return paths
 }
 
-// filterByGracePeriod removes files modified within the last graceMins
-// minutes. Files with unreadable metadata are silently skipped.
-func filterByGracePeriod(files []string, graceMins int) []string {
+// splitByGracePeriod separates the files modified within the last graceMins
+// minutes from the older ones. Files with unreadable metadata are silently
+// skipped.
+func splitByGracePeriod(files []string, graceMins int) (older, tooRecent []string) {
 	if graceMins <= 0 {
-		return files
+		return files, nil
 	}
 
 	cutoff := time.Now().Add(-time.Duration(graceMins) * time.Minute)
-	filtered := make([]string, 0, len(files))
+	older = make([]string, 0, len(files))
 
 	for _, path := range files {
 		info, err := os.Stat(path)
@@ -263,11 +291,13 @@ func filterByGracePeriod(files []string, graceMins int) []string {
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			filtered = append(filtered, path)
+			older = append(older, path)
+		} else {
+			tooRecent = append(tooRecent, path)
 		}
 	}
 
-	return filtered
+	return older, tooRecent
 }
 
 func printPreviewSummary(r scrubber.PreviewResult) {
@@ -279,6 +309,12 @@ func printPreviewSummary(r scrubber.PreviewResult) {
 	if len(r.Files) > 0 {
 		fmt.Printf("  Files:\n")
 		for _, f := range r.Files {
+			fmt.Printf("    %s\n", f)
+		}
+	}
+	if len(r.Unread) > 0 {
+		fmt.Printf("  Not checked, could not be read (limit 64 MiB):\n")
+		for _, f := range r.Unread {
 			fmt.Printf("    %s\n", f)
 		}
 	}

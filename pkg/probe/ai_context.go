@@ -5,7 +5,7 @@ package probe
 
 import (
 	"context"
-	"os"
+	"errors"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/boostsecurityio/bagel/pkg/fileindex"
@@ -92,34 +92,24 @@ func (p *ContextProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 
 	seen := make(map[string]struct{})
 	var findings []models.Finding
+	var errs []error
 	for _, pattern := range aiContextPatterns {
 		for _, path := range p.fileIndex.Get(pattern) {
 			if _, dup := seen[path]; dup {
 				continue
 			}
 			seen[path] = struct{}{}
-			findings = append(findings, p.scanFile(ctx, path)...)
+			fileFindings, err := p.scanFile(ctx, path)
+			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // scanFile reads one Markdown file (bounded) and runs the detector
 // registry line-by-line. Per-line scanning gives every finding a line
 // number so users can jump straight to the secret.
-func (p *ContextProbe) scanFile(ctx context.Context, path string) []models.Finding {
-	info, err := os.Stat(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot stat AI context file")
-		return nil
-	}
-	if info.Size() > p.maxFileSize {
-		log.Ctx(ctx).Debug().
-			Str("file", path).
-			Int64("size_bytes", info.Size()).
-			Int64("max_size_bytes", p.maxFileSize).
-			Msg("Skipping oversized AI context file")
-		return nil
-	}
-	return scanFileLines(ctx, path, p.Name(), p.detectorRegistry, int(p.maxFileSize)+1)
+func (p *ContextProbe) scanFile(ctx context.Context, path string) ([]models.Finding, error) {
+	return scanAIFile(ctx, path, p.Name(), p.detectorRegistry, p.maxFileSize)
 }

@@ -5,6 +5,8 @@ package probe
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/boostsecurityio/bagel/pkg/fileindex"
@@ -88,6 +90,7 @@ func (p *AIChatsProbe) SetFileIndex(index *fileindex.FileIndex) {
 // Execute runs the AI chats probe.
 func (p *AIChatsProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	var findings []models.Finding
+	var errs []error
 
 	if p.fileIndex == nil {
 		log.Ctx(ctx).Warn().
@@ -103,12 +106,15 @@ func (p *AIChatsProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 				log.Ctx(ctx).Debug().
 					Str("probe", p.Name()).
 					Msg("Context cancelled, returning partial findings")
-				return findings, nil
+				errs = append(errs, fmt.Errorf("stopped before every file was checked: %w", ctx.Err()))
+				return findings, errors.Join(errs...)
 			default:
 			}
-			findings = append(findings, scanAIFile(ctx, filePath, p.Name(), p.detectorRegistry, p.maxFileSize)...)
+			fileFindings, err := scanAIFile(ctx, filePath, p.Name(), p.detectorRegistry, p.maxFileSize)
+			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }

@@ -143,7 +143,10 @@ func TestCollect_ProbeErrors(t *testing.T) {
 			name:    "failure",
 			enabled: true,
 			delay:   10 * time.Millisecond,
-			err:     probeErr,
+			findings: []models.Finding{
+				{ID: "finding2", Probe: "failure"},
+			},
+			err: probeErr,
 		},
 	}
 
@@ -155,9 +158,11 @@ func TestCollect_ProbeErrors(t *testing.T) {
 	// Collect should still succeed even if one probe fails
 	require.NoError(t, err, "Collect() should not return error even if one probe fails")
 	require.NotNil(t, result, "Collect() should not return nil result")
-	// Should only have findings from successful probe
-	assert.Len(t, result.Findings, 1, "expected 1 finding from successful probe")
-	assert.Equal(t, "finding1", result.Findings[0].ID, "expected finding1")
+	ids := make([]string, len(result.Findings))
+	for i, f := range result.Findings {
+		ids[i] = f.ID
+	}
+	assert.ElementsMatch(t, []string{"finding1", "finding2"}, ids, "a failed probe keeps what it found")
 }
 
 // fileIndexProbe records the file index handed to it via SetFileIndex.

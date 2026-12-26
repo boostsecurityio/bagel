@@ -6,6 +6,7 @@ package probe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"time"
 
@@ -107,6 +108,7 @@ var cloudCredentialPatterns = []string{
 // Execute runs the cloud probe
 func (p *CloudProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	var findings []models.Finding
+	var errs []error
 
 	// If file index is not available, skip probe
 	if p.fileIndex == nil {
@@ -127,7 +129,7 @@ func (p *CloudProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 			// login` / `aws sts assume-role` and old files linger on
 			// disk indefinitely. Skip when the embedded expiry has
 			// passed so we don't surface dead credentials as findings.
-			if isAWSCachePattern(pattern) && awsCacheExpired(filePath) {
+			if isAWSCachePattern(pattern) && awsCacheExpired(ctx, filePath) {
 				log.Ctx(ctx).Debug().
 					Str("file", filePath).
 					Str("pattern", pattern).
@@ -138,10 +140,14 @@ func (p *CloudProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 			// SSH-private-key detector matches the BEGIN…END envelope
 			// which line-by-line scanning splits across calls.
 			if isPEMFilePattern(pattern) {
-				findings = append(findings, p.processPEMFile(ctx, filePath)...)
+				fileFindings, err := p.processPEMFile(ctx, filePath)
+				findings = append(findings, fileFindings...)
+				errs = append(errs, err)
 				continue
 			}
-			findings = append(findings, p.processCloudFile(ctx, filePath)...)
+			fileFindings, err := p.processCloudFile(ctx, filePath)
+			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
 
@@ -152,7 +158,7 @@ func (p *CloudProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	// Check for Kubernetes service account token (system path, outside home dir)
 	findings = append(findings, p.checkK8sServiceAccountToken(ctx)...)
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 const k8sServiceAccountTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
@@ -190,7 +196,7 @@ func (p *CloudProbe) checkK8sServiceAccountToken(ctx context.Context) []models.F
 // credentials are either INI (.aws/credentials) or JSON service-account files
 // with private_key kept on a single line via \n escapes — per-line scanning
 // works for both and lets findings carry a line number.
-func (p *CloudProbe) processCloudFile(ctx context.Context, filePath string) []models.Finding {
+func (p *CloudProbe) processCloudFile(ctx context.Context, filePath string) ([]models.Finding, error) {
 	return scanFileLines(ctx, filePath, p.Name(), p.detectorRegistry, 0)
 }
 
@@ -210,17 +216,16 @@ func isPEMFilePattern(pattern string) bool {
 
 // processPEMFile reads a file whole and runs the registry against the
 // full content. Used for patterns flagged by isPEMFilePattern.
-func (p *CloudProbe) processPEMFile(ctx context.Context, filePath string) []models.Finding {
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", filePath).Msg("Cannot read PEM file")
-		return nil
+func (p *CloudProbe) processPEMFile(ctx context.Context, filePath string) ([]models.Finding, error) {
+	content, err := readFile(ctx, filePath, maxConfigSize)
+	if content == nil {
+		return nil, err
 	}
 	detCtx := models.NewDetectionContext(models.NewDetectionContextInput{
 		Source:    "file:" + filePath,
 		ProbeName: p.Name(),
 	})
-	return p.detectorRegistry.DetectAll(string(content), detCtx)
+	return p.detectorRegistry.DetectAll(string(content), detCtx), nil
 }
 
 // awsCacheExpiryGrace covers clock skew between the local machine and
@@ -240,9 +245,9 @@ const awsCacheExpiryGrace = time.Minute
 // when we can't tell whether the cache is dead, we still surface it.
 // This keeps the false-negative rate low while killing the dominant
 // false-positive source (long-stale caches sitting on disk).
-func awsCacheExpired(path string) bool {
-	content, err := os.ReadFile(path)
-	if err != nil {
+func awsCacheExpired(ctx context.Context, path string) bool {
+	content, err := readFile(ctx, path, maxConfigSize)
+	if content == nil || err != nil {
 		return false
 	}
 	var doc struct {

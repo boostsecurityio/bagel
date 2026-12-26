@@ -6,8 +6,8 @@ package probe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
@@ -91,16 +91,19 @@ func (p *MCPProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 
 	seen := make(map[string]struct{})
 	var findings []models.Finding
+	var errs []error
 	for _, pattern := range mcpConfigPatterns {
 		for _, path := range p.fileIndex.Get(pattern) {
 			if _, dup := seen[path]; dup {
 				continue
 			}
 			seen[path] = struct{}{}
-			findings = append(findings, p.processConfig(ctx, path)...)
+			fileFindings, err := p.processConfig(ctx, path)
+			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // mcpServerEntry is the minimum subset of an MCP server config we need
@@ -123,30 +126,16 @@ type mcpConfigDoc struct {
 
 // processConfig reads one MCP config file, parses it, and emits a
 // finding per credential the registry detects in env values or args.
-func (p *MCPProbe) processConfig(ctx context.Context, path string) []models.Finding {
-	info, err := os.Stat(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot stat MCP config")
-		return nil
-	}
-	if info.Size() > p.maxFileSize {
-		log.Ctx(ctx).Debug().
-			Str("file", path).
-			Int64("size_bytes", info.Size()).
-			Int64("max_size_bytes", p.maxFileSize).
-			Msg("Skipping oversized MCP config")
-		return nil
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot read MCP config")
-		return nil
+func (p *MCPProbe) processConfig(ctx context.Context, path string) ([]models.Finding, error) {
+	content, err := readSmallFile(ctx, path, p.maxFileSize)
+	if content == nil {
+		return nil, err
 	}
 
 	var doc mcpConfigDoc
 	if err := json.Unmarshal(content, &doc); err != nil {
 		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot parse MCP config JSON")
-		return nil
+		return nil, nil
 	}
 
 	var findings []models.Finding
@@ -154,7 +143,7 @@ func (p *MCPProbe) processConfig(ctx context.Context, path string) []models.Find
 		findings = append(findings, p.scanServerEnv(path, name, server)...)
 		findings = append(findings, p.scanServerArgs(path, name, server)...)
 	}
-	return findings
+	return findings, nil
 }
 
 // scanServerEnv feeds every env value (and the legacy envVars map)

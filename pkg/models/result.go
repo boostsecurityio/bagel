@@ -83,6 +83,8 @@ type ScanResult struct {
 	Metadata Metadata  `json:"metadata"`
 	Host     HostInfo  `json:"host"`
 	Findings []Finding `json:"findings"`
+	// FailedProbes names the probes that returned an error.
+	FailedProbes []string `json:"-"`
 }
 
 // Metadata contains scan metadata
@@ -250,9 +252,10 @@ func DeduplicateFindings(result *ScanResult) *ScanResult {
 	}
 
 	return &ScanResult{
-		Metadata: result.Metadata,
-		Host:     result.Host,
-		Findings: dedupedFindings,
+		Metadata:     result.Metadata,
+		Host:         result.Host,
+		Findings:     dedupedFindings,
+		FailedProbes: result.FailedProbes,
 	}
 }
 

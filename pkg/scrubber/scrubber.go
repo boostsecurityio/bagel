@@ -11,15 +11,19 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/boostsecurityio/bagel/internal/fileread"
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/rs/zerolog"
 	"golang.org/x/sync/errgroup"
 )
 
+// maxFileSize caps a file held whole in memory for redaction.
+const maxFileSize = 64 * 1024 * 1024
+
 // scrubFile reads a file, applies all registry redactions, and writes back.
 // Returns whether the file was modified and counts by label.
 func scrubFile(path string, registry *detector.Registry) (bool, map[string]int, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileread.Read(path, maxFileSize)
 	if err != nil {
 		return false, nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -50,10 +54,12 @@ type PreviewInput struct {
 }
 
 // PreviewResult holds the outcome of previewing files for redactable content.
-// Files lists the paths that contain redactable content.
+// Files lists the paths that contain redactable content, and Unread those that
+// could not be checked.
 type PreviewResult struct {
 	FilesScanned int
 	Files        []string
+	Unread       []string
 	Redactions   int
 	CountsByType map[string]int
 }
@@ -74,6 +80,7 @@ type ApplyResult struct {
 // fileResult holds the outcome of processing a single file.
 type fileResult struct {
 	changed bool
+	failed  bool
 	counts  map[string]int
 }
 
@@ -91,7 +98,7 @@ func Preview(ctx context.Context, input PreviewInput) (PreviewResult, error) {
 	log.Debug().Int("file_count", len(input.Files)).Msg("Previewing files")
 
 	processor := func(path string) (fileResult, error) {
-		data, err := os.ReadFile(path)
+		data, err := fileread.Read(path, maxFileSize)
 		if err != nil {
 			return fileResult{}, fmt.Errorf("read %s: %w", path, err)
 		}
@@ -108,6 +115,9 @@ func Preview(ctx context.Context, input PreviewInput) (PreviewResult, error) {
 	}
 
 	for i, fr := range results {
+		if fr.failed {
+			result.Unread = append(result.Unread, input.Files[i])
+		}
 		if !fr.changed {
 			continue
 		}
@@ -184,6 +194,7 @@ func processFilesConcurrently(
 			fr, err := process(path)
 			if err != nil {
 				log.Warn().Err(err).Str("file", path).Msg("Failed to process file")
+				results[i].failed = true
 				return nil
 			}
 			results[i] = fr

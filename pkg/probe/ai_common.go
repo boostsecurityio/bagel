@@ -4,8 +4,8 @@
 package probe
 
 import (
+	"bytes"
 	"context"
-	"os"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/boostsecurityio/bagel/pkg/models"
@@ -56,28 +56,15 @@ func scanAIFile(
 	probeName string,
 	registry *detector.Registry,
 	maxFileSize int64,
-) []models.Finding {
-	// Check file size before reading to avoid loading large files into memory.
+) ([]models.Finding, error) {
 	// Credential files are small; oversized files are almost certainly
 	// conversation history where a full regex scan would be unbounded and slow.
-	info, err := os.Stat(filePath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", filePath).
-			Msg("Cannot stat AI CLI file")
-		return nil
-	}
-	if info.Size() > maxFileSize {
-		log.Ctx(ctx).Debug().
-			Str("file", filePath).
-			Int64("size_bytes", info.Size()).
-			Int64("max_size_bytes", maxFileSize).
-			Msg("Skipping oversized AI CLI file")
-		return nil
+	content, err := readSmallFile(ctx, filePath, maxFileSize)
+	if content == nil {
+		return nil, err
 	}
 
 	// JSONL chat lines (model responses, large prompts) can exceed bufio's
 	// default 64KB. Cap at maxFileSize since the whole file already fits.
-	return scanFileLines(ctx, filePath, probeName, registry, int(maxFileSize)+1)
+	return scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), probeName, registry, int(maxFileSize)+1)
 }

@@ -97,8 +97,7 @@ func TestGHProbe_Execute_ContextCancellation(t *testing.T) {
 	probe := NewGHProbe(models.ProbeSettings{Enabled: true}, detector.NewRegistry())
 	findings, err := probe.Execute(ctx)
 
-	// With a cancelled context, the command should fail and return no findings
-	require.NoError(t, err)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, findings, "Should return no findings when context is cancelled")
 }
 
