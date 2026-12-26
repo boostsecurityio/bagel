@@ -6,6 +6,7 @@ package probe
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/boostsecurityio/bagel/pkg/fileindex"
@@ -105,6 +106,7 @@ func (p *AIChatsProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 				log.Ctx(ctx).Debug().
 					Str("probe", p.Name()).
 					Msg("Context cancelled, returning partial findings")
+				errs = append(errs, fmt.Errorf("stopped before every file was checked: %w", ctx.Err()))
 				return findings, errors.Join(errs...)
 			default:
 			}

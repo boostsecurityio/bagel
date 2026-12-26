@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
+	"github.com/boostsecurityio/bagel/pkg/fileindex"
+	"github.com/boostsecurityio/bagel/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -137,5 +139,33 @@ func BenchmarkScanFileLines_SmallFiles(b *testing.B) {
 			_, err := scanFileLines(ctx, p, "test", registry, 0)
 			require.NoError(b, err)
 		}
+	}
+}
+
+func TestProbes_OutOfTimeIsAnError(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "a.json")
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+	index := fileindex.NewFileIndex()
+	index.Add("claude_chats", path)
+	index.Add("codex_credentials", path)
+	chats := NewAIChatsProbe(models.ProbeSettings{Enabled: true}, detector.NewRegistry())
+	chats.SetFileIndex(index)
+	credentials := NewAICredentialsProbe(models.ProbeSettings{Enabled: true}, detector.NewRegistry())
+	credentials.SetFileIndex(index)
+
+	for _, p := range []Probe{
+		chats,
+		credentials,
+		NewGitProbe(models.ProbeSettings{Enabled: true}, detector.NewRegistry()),
+	} {
+		t.Run(p.Name(), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+			_, err := p.Execute(ctx)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		})
 	}
 }

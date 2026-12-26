@@ -174,3 +174,11 @@ func TestFingerprintFromFields(t *testing.T) {
 		assert.NotEqual(t, fp1, fp2)
 	})
 }
+
+func TestScanResult_JSONOmitsFailedProbes(t *testing.T) {
+	t.Parallel()
+
+	data, err := json.Marshal(ScanResult{FailedProbes: []string{"npm"}})
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "npm")
+}

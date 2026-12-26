@@ -124,4 +124,12 @@ func TestDeduplicateFindings(t *testing.T) {
 		// Second finding should have no locations (not deduplicated).
 		assert.Nil(t, deduped.Findings[1].Locations)
 	})
+
+	t.Run("failed probes are kept", func(t *testing.T) {
+		deduped := DeduplicateFindings(&ScanResult{
+			Findings:     []Finding{{ID: "finding-1", Fingerprint: "abc123"}},
+			FailedProbes: []string{"npm"},
+		})
+		assert.Equal(t, []string{"npm"}, deduped.FailedProbes)
+	})
 }

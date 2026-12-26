@@ -63,6 +63,9 @@ func (p *GitProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	cmd := exec.CommandContext(ctx, "git", "config", "--list", "--global")
 	output, err := cmd.Output()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return findings, fmt.Errorf("read git config: %w", ctxErr)
+		}
 		// Git not configured or not installed, skip
 		return findings, nil
 	}
