@@ -81,7 +81,7 @@ func (p *KubeProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 
 	seen := make(map[string]struct{}, len(paths))
 	var findings []models.Finding
-	var errs []error
+	errs := make([]error, 0, len(paths))
 	for _, path := range paths {
 		if _, dup := seen[path]; dup {
 			continue

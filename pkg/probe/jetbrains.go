@@ -77,7 +77,7 @@ func (p *JetBrainsProbe) Execute(ctx context.Context) ([]models.Finding, error) 
 		Msg("Found JetBrains files")
 
 	// Process each JetBrains workspace file
-	var errs []error
+	errs := make([]error, 0, len(workspaceFiles))
 	for _, workspacePath := range workspaceFiles {
 		fileFindings, err := p.processWorkspaceFile(ctx, workspacePath)
 		findings = append(findings, fileFindings...)

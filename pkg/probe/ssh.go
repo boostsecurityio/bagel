@@ -77,7 +77,7 @@ func (p *SSHProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		Msg("Found SSH files")
 
 	// Process SSH config files
-	var errs []error
+	errs := make([]error, 0, len(sshConfigs)+len(sshKeys))
 	for _, configPath := range sshConfigs {
 		configFindings, err := p.processSSHConfig(ctx, configPath)
 		findings = append(findings, configFindings...)

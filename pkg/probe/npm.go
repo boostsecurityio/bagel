@@ -77,7 +77,7 @@ func (p *NPMProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		Msg("Found NPM/Yarn config files")
 
 	// Process each config file
-	var errs []error
+	errs := make([]error, 0, len(allConfigFiles))
 	for _, filePath := range allConfigFiles {
 		fileFindings, err := p.processConfigFile(ctx, filePath)
 		findings = append(findings, fileFindings...)

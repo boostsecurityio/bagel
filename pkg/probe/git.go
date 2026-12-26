@@ -95,7 +95,7 @@ func (p *GitProbe) scanCredentialFiles(ctx context.Context) ([]models.Finding, e
 		Msg("Found git credential files")
 
 	var findings []models.Finding
-	var errs []error
+	errs := make([]error, 0, len(credFiles))
 	for _, filePath := range credFiles {
 		// .git-credentials stores one URL per line (https://user:token@host),
 		// so per-line scanning attaches a line number to each detected token.

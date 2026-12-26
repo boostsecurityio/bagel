@@ -73,7 +73,7 @@ func (p *ShellHistoryProbe) Execute(ctx context.Context) ([]models.Finding, erro
 		Msg("Found shell history files")
 
 	// Process each history file
-	var errs []error
+	errs := make([]error, 0, len(historyFiles))
 	for _, historyPath := range historyFiles {
 		fileFindings, err := p.processHistoryFile(ctx, historyPath)
 		findings = append(findings, fileFindings...)

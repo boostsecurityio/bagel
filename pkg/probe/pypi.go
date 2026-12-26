@@ -72,7 +72,7 @@ func (p *PyPIProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		Int("pip_config_count", len(pipConfigs)).
 		Msg("Found PyPI/pip config files")
 
-	var errs []error
+	errs := make([]error, 0, len(pypirc)+len(pipConfigs))
 	for _, filePath := range pypirc {
 		fileFindings, err := p.processPyPIRC(ctx, filePath)
 		findings = append(findings, fileFindings...)

@@ -77,10 +77,11 @@ func (p *IaCProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		return nil, nil
 	}
 
+	credentials := p.fileIndex.Get("terraform_credentials")
 	var findings []models.Finding
-	var errs []error
+	errs := make([]error, 0, len(credentials))
 
-	for _, path := range p.fileIndex.Get("terraform_credentials") {
+	for _, path := range credentials {
 		fileFindings, err := p.processTerraformCredentials(ctx, path)
 		findings = append(findings, fileFindings...)
 		errs = append(errs, err)
