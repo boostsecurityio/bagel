@@ -4,12 +4,12 @@
 package probe
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"os"
+	"fmt"
 	"strings"
 
+	"github.com/boostsecurityio/bagel/internal/fileread"
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/boostsecurityio/bagel/pkg/fileindex"
 	"github.com/boostsecurityio/bagel/pkg/models"
@@ -73,32 +73,30 @@ func (p *ShellHistoryProbe) Execute(ctx context.Context) ([]models.Finding, erro
 		Msg("Found shell history files")
 
 	// Process each history file
+	var errs []error
 	for _, historyPath := range historyFiles {
-		fileFindings := p.processHistoryFile(ctx, historyPath)
+		fileFindings, err := p.processHistoryFile(ctx, historyPath)
 		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // processHistoryFile reads and scans a shell history file for secrets
-func (p *ShellHistoryProbe) processHistoryFile(ctx context.Context, historyPath string) []models.Finding {
+func (p *ShellHistoryProbe) processHistoryFile(ctx context.Context, historyPath string) ([]models.Finding, error) {
 	var findings []models.Finding
 
 	// Open the file
-	file, err := os.Open(historyPath)
+	file, err := fileread.Open(historyPath)
 	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", historyPath).
-			Msg("Cannot open shell history file")
-		return findings
+		return nil, readFailure(ctx, historyPath, err)
 	}
 	defer file.Close()
 
 	// bufio's default 64KB cap is too small for complex commands.
 	const maxLineSize = 1024 * 1024
-	scanner, release := newLineScanner(file, maxLineSize)
+	scanner, release := newLineScanner(fileread.Limit(file, maxScanSize), maxLineSize)
 	defer release()
 
 	// Fish stores history as a YAML stream; bash/zsh/sh/PowerShell store
@@ -138,22 +136,10 @@ func (p *ShellHistoryProbe) processHistoryFile(ctx context.Context, historyPath 
 	}
 
 	if err := scanner.Err(); err != nil {
-		// Check for specific error types
-		if errors.Is(err, bufio.ErrTooLong) {
-			log.Ctx(ctx).Warn().
-				Err(err).
-				Str("file", historyPath).
-				Int("max_line_size", maxLineSize).
-				Msg("Command line exceeds maximum buffer size - this line will be skipped")
-		} else {
-			log.Ctx(ctx).Debug().
-				Err(err).
-				Str("file", historyPath).
-				Msg("Error reading shell history file")
-		}
+		return findings, readFailure(ctx, historyPath, fmt.Errorf("scan %s after line %d: %w", historyPath, lineNum, err))
 	}
 
-	return findings
+	return findings, nil
 }
 
 // parseHistoryLine extracts the actual command from a shell history line.

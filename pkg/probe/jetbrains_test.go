@@ -100,7 +100,8 @@ func TestJetBrainsProbe_ProcessWorkspaceFile(t *testing.T) {
 	probe := NewJetBrainsProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process the workspace file
-	findings := probe.processWorkspaceFile(ctx, workspacePath)
+	findings, err := probe.processWorkspaceFile(ctx, workspacePath)
+	require.NoError(t, err)
 
 	// Should find GitHub PAT and NPM token
 	assert.GreaterOrEqual(t, len(findings), 2)
@@ -234,7 +235,8 @@ func TestJetBrainsProbe_MultipleConfigurations(t *testing.T) {
 	probe := NewJetBrainsProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process the workspace file
-	findings := probe.processWorkspaceFile(ctx, workspacePath)
+	findings, err := probe.processWorkspaceFile(ctx, workspacePath)
+	require.NoError(t, err)
 
 	// Should find GitHub PAT and NPM token
 	assert.GreaterOrEqual(t, len(findings), 2)

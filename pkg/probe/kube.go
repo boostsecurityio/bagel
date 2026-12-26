@@ -81,14 +81,17 @@ func (p *KubeProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 
 	seen := make(map[string]struct{}, len(paths))
 	var findings []models.Finding
+	var errs []error
 	for _, path := range paths {
 		if _, dup := seen[path]; dup {
 			continue
 		}
 		seen[path] = struct{}{}
-		findings = append(findings, p.processKubeconfig(ctx, path)...)
+		fileFindings, err := p.processKubeconfig(ctx, path)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // systemKubeconfigPaths are admin/system kubeconfig files outside
@@ -153,38 +156,23 @@ func (p *KubeProbe) collectKubeconfigPaths(ctx context.Context) []string {
 // plaintext tokens and bearer credentials (registered detectors classify
 // each), and the YAML walk base64-decodes inline client keys so the
 // existing PEM detector catches them.
-func (p *KubeProbe) processKubeconfig(ctx context.Context, path string) []models.Finding {
-	info, err := os.Stat(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot stat kubeconfig")
-		return nil
-	}
-	if info.Size() > p.maxFileSize {
-		log.Ctx(ctx).Debug().
-			Str("file", path).
-			Int64("size_bytes", info.Size()).
-			Int64("max_size_bytes", p.maxFileSize).
-			Msg("Skipping oversized kubeconfig")
-		return nil
-	}
-
-	content, err := os.ReadFile(path)
-	if err != nil {
-		log.Ctx(ctx).Debug().Err(err).Str("file", path).Msg("Cannot read kubeconfig")
-		return nil
+func (p *KubeProbe) processKubeconfig(ctx context.Context, path string) ([]models.Finding, error) {
+	content, err := readSmallFile(ctx, path, p.maxFileSize)
+	if content == nil {
+		return nil, err
 	}
 
 	// Scan the bytes we already read instead of re-opening the file —
 	// one I/O round-trip plus zero TOCTOU window between line scan and
 	// YAML parse (they operate on the same content). Matches the
 	// pattern in pkg/probe/npm.go.
-	findings := scanReaderLines(ctx, "file:"+path, bytes.NewReader(content), p.Name(), p.detectorRegistry, int(p.maxFileSize)+1)
+	findings, err := scanReaderLines(ctx, "file:"+path, bytes.NewReader(content), p.Name(), p.detectorRegistry, int(p.maxFileSize)+1)
 
 	// YAML walk extracts base64-wrapped credentials that the line scan
 	// can't see — the user's inline client key is the high-value one.
 	findings = append(findings, p.extractEncodedCredentials(ctx, path, content)...)
 
-	return findings
+	return findings, err
 }
 
 // kubeconfigDoc is the minimal subset of the kubeconfig schema we need

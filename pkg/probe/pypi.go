@@ -6,8 +6,8 @@ package probe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
@@ -72,53 +72,52 @@ func (p *PyPIProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		Int("pip_config_count", len(pipConfigs)).
 		Msg("Found PyPI/pip config files")
 
+	var errs []error
 	for _, filePath := range pypirc {
-		findings = append(findings, p.processPyPIRC(ctx, filePath)...)
+		fileFindings, err := p.processPyPIRC(ctx, filePath)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
 	for _, filePath := range pipConfigs {
-		findings = append(findings, p.processPipConfig(ctx, filePath)...)
+		fileFindings, err := p.processPipConfig(ctx, filePath)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // processPyPIRC reads and analyzes a .pypirc file. Whole-file read drives
 // the misconfig parser; per-line scan attaches line numbers to findings.
-func (p *PyPIProbe) processPyPIRC(ctx context.Context, filePath string) []models.Finding {
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", filePath).
-			Msg("Cannot read .pypirc file")
-		return nil
+func (p *PyPIProbe) processPyPIRC(ctx context.Context, filePath string) ([]models.Finding, error) {
+	content, err := readFile(ctx, filePath, maxConfigSize)
+	if content == nil {
+		return nil, err
 	}
 
 	findings := make([]models.Finding, 0, 4)
 	configMap := parsePyPIRC(string(content))
 	findings = append(findings, p.checkPyPIConfig(filePath, configMap)...)
 	// Scan from the in-memory bytes — no second open of the same file.
-	findings = append(findings, scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), p.Name(), p.detectorRegistry, 0)...)
-	return findings
+	secrets, err := scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), p.Name(), p.detectorRegistry, 0)
+	findings = append(findings, secrets...)
+	return findings, err
 }
 
 // processPipConfig reads and analyzes a pip.conf/pip.ini file.
-func (p *PyPIProbe) processPipConfig(ctx context.Context, filePath string) []models.Finding {
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", filePath).
-			Msg("Cannot read pip config file")
-		return nil
+func (p *PyPIProbe) processPipConfig(ctx context.Context, filePath string) ([]models.Finding, error) {
+	content, err := readFile(ctx, filePath, maxConfigSize)
+	if content == nil {
+		return nil, err
 	}
 
 	findings := make([]models.Finding, 0, 4)
 	configMap := parsePyPIRC(string(content))
 	findings = append(findings, p.checkPipConfig(filePath, configMap)...)
-	findings = append(findings, scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), p.Name(), p.detectorRegistry, 0)...)
-	return findings
+	secrets, err := scanReaderLines(ctx, "file:"+filePath, bytes.NewReader(content), p.Name(), p.detectorRegistry, 0)
+	findings = append(findings, secrets...)
+	return findings, err
 }
 
 // parsePyPIRC parses an INI-style config file into a key-value map.

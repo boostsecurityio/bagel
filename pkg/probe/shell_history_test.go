@@ -4,6 +4,7 @@
 package probe
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"path/filepath"
@@ -87,7 +88,8 @@ echo "normal command"
 	probe := NewShellHistoryProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process the history file
-	findings := probe.processHistoryFile(ctx, historyPath)
+	findings, err := probe.processHistoryFile(ctx, historyPath)
+	require.NoError(t, err)
 
 	// Should find GitHub PAT and NPM token
 	assert.GreaterOrEqual(t, len(findings), 2)
@@ -167,7 +169,8 @@ func TestShellHistoryProbe_EmptyFile(t *testing.T) {
 	probe := NewShellHistoryProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process file
-	findings := probe.processHistoryFile(ctx, historyPath)
+	findings, err := probe.processHistoryFile(ctx, historyPath)
+	require.NoError(t, err)
 
 	assert.Empty(t, findings, "Empty file should produce no findings")
 }
@@ -199,7 +202,8 @@ docker ps
 	probe := NewShellHistoryProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process file
-	findings := probe.processHistoryFile(ctx, historyPath)
+	findings, err := probe.processHistoryFile(ctx, historyPath)
+	require.NoError(t, err)
 
 	assert.Empty(t, findings, "Normal commands should not trigger any findings")
 }
@@ -432,7 +436,8 @@ func TestShellHistoryProbe_NonExistentFile(t *testing.T) {
 	probe := NewShellHistoryProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process non-existent file
-	findings := probe.processHistoryFile(ctx, "/path/that/does/not/exist/.bash_history")
+	findings, err := probe.processHistoryFile(ctx, "/path/that/does/not/exist/.bash_history")
+	require.NoError(t, err)
 
 	assert.Empty(t, findings, "Non-existent file should return no findings")
 }
@@ -461,7 +466,8 @@ func TestShellHistoryProbe_LongCommandLine(t *testing.T) {
 	probe := NewShellHistoryProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process file - should handle the long line without error
-	findings := probe.processHistoryFile(ctx, historyPath)
+	findings, err := probe.processHistoryFile(ctx, historyPath)
+	require.NoError(t, err)
 
 	// Should still detect the GitHub PAT in the long command
 	assert.GreaterOrEqual(t, len(findings), 1, "Should detect secret even in very long command line")
@@ -496,7 +502,8 @@ func TestShellHistoryProbe_ExtremelyLongLine(t *testing.T) {
 
 	// Process file - should handle gracefully even with line exceeding max buffer
 	// The scanner will stop when it hits ErrTooLong, but should process lines before it
-	findings := probe.processHistoryFile(ctx, historyPath)
+	findings, err := probe.processHistoryFile(ctx, historyPath)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
 
 	// Should detect the GitHub token in the first line before hitting the too-long line
 	// Note: Scanner stops on ErrTooLong, so subsequent lines won't be processed

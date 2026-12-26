@@ -103,14 +103,16 @@ func (c *Collector) Collect(ctx context.Context) (*models.ScanResult, error) {
 
 	// Combine findings
 	var allFindings []models.Finding
+	var failedProbes []string
 	logger := zerolog.Ctx(ctx)
 	for _, result := range results {
+		// A probe that could not read every file still returns what it found.
 		if result.Error != nil {
+			failedProbes = append(failedProbes, result.ProbeName)
 			logger.Warn().
 				Err(result.Error).
 				Str("probe", result.ProbeName).
 				Msg("Probe execution failed")
-			continue
 		}
 		allFindings = append(allFindings, result.Findings...)
 	}
@@ -123,8 +125,9 @@ func (c *Collector) Collect(ctx context.Context) (*models.ScanResult, error) {
 			Timestamp: startTime,
 			Duration:  duration.String(),
 		},
-		Host:     *hostInfo,
-		Findings: allFindings,
+		Host:         *hostInfo,
+		Findings:     allFindings,
+		FailedProbes: failedProbes,
 	}, nil
 }
 

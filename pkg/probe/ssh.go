@@ -5,6 +5,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,32 +77,29 @@ func (p *SSHProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 		Msg("Found SSH files")
 
 	// Process SSH config files
+	var errs []error
 	for _, configPath := range sshConfigs {
-		configFindings := p.processSSHConfig(ctx, configPath)
+		configFindings, err := p.processSSHConfig(ctx, configPath)
 		findings = append(findings, configFindings...)
+		errs = append(errs, err)
 	}
 
 	// Process SSH private keys
 	for _, keyPath := range sshKeys {
-		keyFindings := p.processSSHKey(ctx, keyPath)
+		keyFindings, err := p.processSSHKey(ctx, keyPath)
 		findings = append(findings, keyFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // processSSHConfig reads and analyzes an SSH config file
-func (p *SSHProbe) processSSHConfig(ctx context.Context, configPath string) []models.Finding {
-	findings := make([]models.Finding, 0, 4)
-
+func (p *SSHProbe) processSSHConfig(ctx context.Context, configPath string) ([]models.Finding, error) {
 	// Read config file
-	content, err := os.ReadFile(configPath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", configPath).
-			Msg("Cannot read SSH config file")
-		return findings
+	content, err := readFile(ctx, configPath, maxConfigSize)
+	if content == nil {
+		return nil, err
 	}
 
 	contentStr := string(content)
@@ -109,31 +107,25 @@ func (p *SSHProbe) processSSHConfig(ctx context.Context, configPath string) []mo
 	// Check SSH config settings
 	// We scan line-by-line to catch insecure settings in ANY Host block,
 	// not just the last one encountered
-	findings = append(findings, p.checkSSHConfigContent(configPath, contentStr)...)
-
-	return findings
+	return p.checkSSHConfigContent(configPath, contentStr), nil
 }
 
 // processSSHKey reads and analyzes an SSH private key file
-func (p *SSHProbe) processSSHKey(ctx context.Context, keyPath string) []models.Finding {
+func (p *SSHProbe) processSSHKey(ctx context.Context, keyPath string) ([]models.Finding, error) {
 	var findings []models.Finding
 
 	// Skip public keys (*.pub files)
 	if strings.HasSuffix(keyPath, ".pub") {
-		return findings
+		return findings, nil
 	}
 
 	// Check file permissions
 	findings = append(findings, p.checkKeyPermissions(ctx, keyPath)...)
 
 	// Read key file
-	content, err := os.ReadFile(keyPath)
-	if err != nil {
-		log.Ctx(ctx).Debug().
-			Err(err).
-			Str("file", keyPath).
-			Msg("Cannot read SSH key file")
-		return findings
+	content, err := readFile(ctx, keyPath, maxConfigSize)
+	if content == nil {
+		return findings, err
 	}
 
 	contentStr := string(content)
@@ -146,7 +138,7 @@ func (p *SSHProbe) processSSHKey(ctx context.Context, keyPath string) []models.F
 	detectedKeys := p.detectorRegistry.DetectAll(contentStr, detCtx)
 	findings = append(findings, detectedKeys...)
 
-	return findings
+	return findings, nil
 }
 
 // checkSSHConfigContent scans SSH config content line-by-line to detect insecure settings

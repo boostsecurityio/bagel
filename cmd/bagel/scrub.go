@@ -112,7 +112,7 @@ func runScrub(cmd *cobra.Command, _ []string) error {
 	registry := newScrubRegistry()
 
 	// Resolve target files
-	files, err := resolveScrubFiles(cmd, registry)
+	files, failedProbes, err := resolveScrubFiles(cmd, registry)
 	if err != nil {
 		return err
 	}
@@ -128,8 +128,18 @@ func runScrub(cmd *cobra.Command, _ []string) error {
 
 	fmt.Print("\n" + scopeWarning + "\n")
 	printPreviewSummary(previewResult)
+	if len(failedProbes) > 0 {
+		fmt.Printf("Not everything was checked, see the warnings of: %s\n\n", strings.Join(failedProbes, ", "))
+	}
 
 	if previewResult.Redactions == 0 {
+		if n := len(previewResult.Unread); n > 0 {
+			return fmt.Errorf("%d file(s) could not be checked", n)
+		}
+		if len(failedProbes) > 0 {
+			fmt.Println("Nothing to scrub in what was checked.")
+			return nil
+		}
 		fmt.Println("Nothing to scrub.")
 		return nil
 	}
@@ -175,20 +185,21 @@ func runScrub(cmd *cobra.Command, _ []string) error {
 
 // resolveScrubFiles determines which files to scrub. When --file is set, it
 // targets that single file. Otherwise it runs the scan pipeline (FileIndex +
-// probes) and extracts file paths from findings.
-func resolveScrubFiles(cmd *cobra.Command, registry *detector.Registry) ([]string, error) {
+// probes) and extracts file paths from findings, and names the probes that did
+// not check everything.
+func resolveScrubFiles(cmd *cobra.Command, registry *detector.Registry) (files, failedProbes []string, err error) {
 	if scrubFile != "" {
 		if _, err := os.Stat(scrubFile); err != nil {
-			return nil, fmt.Errorf("file not found: %s", scrubFile)
+			return nil, nil, fmt.Errorf("file not found: %s", scrubFile)
 		}
-		return []string{scrubFile}, nil
+		return []string{scrubFile}, nil, nil
 	}
 
 	ctx := cmd.Context()
 
 	cfg, err := config.Load(cfgFile)
 	if err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
+		return nil, nil, fmt.Errorf("load config: %w", err)
 	}
 
 	// scrub deliberately omits the AI credentials probe: tools like opencode,
@@ -209,13 +220,13 @@ func resolveScrubFiles(cmd *cobra.Command, registry *detector.Registry) ([]strin
 
 	result, err := col.Collect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("scan: %w", err)
+		return nil, nil, fmt.Errorf("scan: %w", err)
 	}
 
-	files := uniqueFilePaths(result.Findings)
+	files = uniqueFilePaths(result.Findings)
 	files = filterByGracePeriod(files, scrubGraceMinutes)
 
-	return files, nil
+	return files, result.FailedProbes, nil
 }
 
 // uniqueFilePaths extracts deduplicated file paths from findings.
@@ -279,6 +290,12 @@ func printPreviewSummary(r scrubber.PreviewResult) {
 	if len(r.Files) > 0 {
 		fmt.Printf("  Files:\n")
 		for _, f := range r.Files {
+			fmt.Printf("    %s\n", f)
+		}
+	}
+	if len(r.Unread) > 0 {
+		fmt.Printf("  Not checked, could not be read (limit 64 MiB):\n")
+		for _, f := range r.Unread {
 			fmt.Printf("    %s\n", f)
 		}
 	}

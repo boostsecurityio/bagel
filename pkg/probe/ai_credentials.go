@@ -5,6 +5,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 
 	"github.com/boostsecurityio/bagel/pkg/detector"
 	"github.com/boostsecurityio/bagel/pkg/fileindex"
@@ -72,6 +73,7 @@ func (p *AICredentialsProbe) SetFileIndex(index *fileindex.FileIndex) {
 // Execute runs the AI credentials probe.
 func (p *AICredentialsProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	var findings []models.Finding
+	var errs []error
 
 	if p.fileIndex == nil {
 		log.Ctx(ctx).Warn().
@@ -87,12 +89,14 @@ func (p *AICredentialsProbe) Execute(ctx context.Context) ([]models.Finding, err
 				log.Ctx(ctx).Debug().
 					Str("probe", p.Name()).
 					Msg("Context cancelled, returning partial findings")
-				return findings, nil
+				return findings, errors.Join(errs...)
 			default:
 			}
-			findings = append(findings, scanAIFile(ctx, filePath, p.Name(), p.detectorRegistry, p.maxFileSize)...)
+			fileFindings, err := scanAIFile(ctx, filePath, p.Name(), p.detectorRegistry, p.maxFileSize)
+			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }

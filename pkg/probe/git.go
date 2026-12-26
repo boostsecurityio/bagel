@@ -5,6 +5,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -75,15 +76,16 @@ func (p *GitProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	findings = append(findings, p.scanGitConfigForSecrets(config)...)
 
 	// Scan git credential store files
-	findings = append(findings, p.scanCredentialFiles(ctx)...)
+	credentials, err := p.scanCredentialFiles(ctx)
+	findings = append(findings, credentials...)
 
-	return findings, nil
+	return findings, err
 }
 
 // scanCredentialFiles scans git credential store files for secrets
-func (p *GitProbe) scanCredentialFiles(ctx context.Context) []models.Finding {
+func (p *GitProbe) scanCredentialFiles(ctx context.Context) ([]models.Finding, error) {
 	if p.fileIndex == nil {
-		return nil
+		return nil, nil
 	}
 
 	credFiles := p.fileIndex.Get("git_credentials")
@@ -93,13 +95,16 @@ func (p *GitProbe) scanCredentialFiles(ctx context.Context) []models.Finding {
 		Msg("Found git credential files")
 
 	var findings []models.Finding
+	var errs []error
 	for _, filePath := range credFiles {
 		// .git-credentials stores one URL per line (https://user:token@host),
 		// so per-line scanning attaches a line number to each detected token.
-		findings = append(findings, scanFileLines(ctx, filePath, p.Name(), p.detectorRegistry, 0)...)
+		fileFindings, err := scanFileLines(ctx, filePath, p.Name(), p.detectorRegistry, 0)
+		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings
+	return findings, errors.Join(errs...)
 }
 
 // checkGitConfig checks for insecure git configuration settings

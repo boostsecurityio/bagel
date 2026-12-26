@@ -5,6 +5,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 
@@ -68,12 +69,14 @@ func (p *WireGuardProbe) Execute(ctx context.Context) ([]models.Finding, error) 
 		Int("config_count", len(configFiles)).
 		Msg("Found WireGuard config files")
 
+	errs := make([]error, 0, len(configFiles))
 	for _, filePath := range configFiles {
-		fileFindings := p.processConfigFile(ctx, filePath)
+		fileFindings, err := p.processConfigFile(ctx, filePath)
 		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings, nil
+	return findings, errors.Join(errs...)
 }
 
 // findSystemConfigs discovers WireGuard configs in system-level directories
@@ -109,6 +112,6 @@ func (p *WireGuardProbe) findSystemConfigs(ctx context.Context) []string {
 // processConfigFile reads a WireGuard config and scans for private keys.
 // WireGuard configs are INI-format with PrivateKey on a single line, so
 // per-line scanning attaches a line number to each finding.
-func (p *WireGuardProbe) processConfigFile(ctx context.Context, filePath string) []models.Finding {
+func (p *WireGuardProbe) processConfigFile(ctx context.Context, filePath string) ([]models.Finding, error) {
 	return scanFileLines(ctx, filePath, p.Name(), p.detectorRegistry, 0)
 }

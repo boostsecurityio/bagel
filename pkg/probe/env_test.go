@@ -43,7 +43,8 @@ export GITHUB_TOKEN=ghp_1234567890123456789012345678901234567890`
 	probe := NewEnvProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process file
-	findings := probe.processShellConfigFile(ctx, configPath)
+	findings, err := probe.processShellConfigFile(ctx, configPath)
+	require.NoError(t, err)
 
 	// Should find:
 	// 1. GitHub PAT detected by detector
@@ -86,7 +87,8 @@ NPM_TOKEN=npm_abcdefghijklmnopqrstuvwxyz1234567890`
 	probe := NewEnvProbe(models.ProbeSettings{Enabled: true}, registry)
 
 	// Process file
-	findings := probe.processEnvFile(ctx, envPath)
+	findings, err := probe.processEnvFile(ctx, envPath)
+	require.NoError(t, err)
 
 	// Should find:
 	// 1. NPM token detected by detector
@@ -119,7 +121,8 @@ func TestEnvProbe_ProcessEnvFile_AttachesLineNumber(t *testing.T) {
 	registry.Register(detector.NewNPMTokenDetector())
 	probe := NewEnvProbe(models.ProbeSettings{Enabled: true}, registry)
 
-	findings := probe.processEnvFile(ctx, envPath)
+	findings, err := probe.processEnvFile(ctx, envPath)
+	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	assert.Equal(t, 4, findings[0].Metadata["line_number"])
 }

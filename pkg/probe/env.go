@@ -5,6 +5,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 
@@ -64,15 +65,19 @@ func (p *EnvProbe) Execute(ctx context.Context) ([]models.Finding, error) {
 	// If file index is available, scan shell config and .env files
 	if p.fileIndex != nil {
 		// Scan shell configuration files
-		findings = append(findings, p.scanShellConfigFiles(ctx)...)
+		shellFindings, shellErr := p.scanShellConfigFiles(ctx)
+		findings = append(findings, shellFindings...)
 
 		// Scan .env files
-		findings = append(findings, p.scanEnvFiles(ctx)...)
-	} else {
-		log.Ctx(ctx).Debug().
-			Str("probe", p.Name()).
-			Msg("File index not available, skipping file scans")
+		envFindings, envErr := p.scanEnvFiles(ctx)
+		findings = append(findings, envFindings...)
+
+		return findings, errors.Join(shellErr, envErr)
 	}
+
+	log.Ctx(ctx).Debug().
+		Str("probe", p.Name()).
+		Msg("File index not available, skipping file scans")
 
 	return findings, nil
 }
@@ -109,8 +114,9 @@ func (p *EnvProbe) scanForSecrets(envVars []string) []models.Finding {
 }
 
 // scanShellConfigFiles scans shell configuration files for secrets
-func (p *EnvProbe) scanShellConfigFiles(ctx context.Context) []models.Finding {
+func (p *EnvProbe) scanShellConfigFiles(ctx context.Context) ([]models.Finding, error) {
 	var findings []models.Finding
+	var errs []error
 
 	// Get shell config files from file index
 	shellConfigTypes := []string{"bashrc", "zshrc"}
@@ -124,42 +130,45 @@ func (p *EnvProbe) scanShellConfigFiles(ctx context.Context) []models.Finding {
 			Msg("Found shell config files")
 
 		for _, filePath := range configFiles {
-			fileFindings := p.processShellConfigFile(ctx, filePath)
+			fileFindings, err := p.processShellConfigFile(ctx, filePath)
 			findings = append(findings, fileFindings...)
+			errs = append(errs, err)
 		}
 	}
 
-	return findings
+	return findings, errors.Join(errs...)
 }
 
 // processShellConfigFile reads and analyzes a shell configuration file
 // (.bashrc, .zshrc, .profile). Shell configs are line-oriented (export
 // VAR=value), so per-line scanning attaches a line number to each finding.
-func (p *EnvProbe) processShellConfigFile(ctx context.Context, filePath string) []models.Finding {
+func (p *EnvProbe) processShellConfigFile(ctx context.Context, filePath string) ([]models.Finding, error) {
 	return scanFileLines(ctx, filePath, p.Name(), p.detectorRegistry, 0)
 }
 
 // scanEnvFiles scans .env files for secrets and configuration issues
-func (p *EnvProbe) scanEnvFiles(ctx context.Context) []models.Finding {
+func (p *EnvProbe) scanEnvFiles(ctx context.Context) ([]models.Finding, error) {
 	// Get .env files from file index
 	envFiles := p.fileIndex.Get("env_files")
 	findings := make([]models.Finding, 0, len(envFiles))
+	errs := make([]error, 0, len(envFiles))
 
 	log.Ctx(ctx).Debug().
 		Int("count", len(envFiles)).
 		Msg("Found .env files")
 
 	for _, filePath := range envFiles {
-		fileFindings := p.processEnvFile(ctx, filePath)
+		fileFindings, err := p.processEnvFile(ctx, filePath)
 		findings = append(findings, fileFindings...)
+		errs = append(errs, err)
 	}
 
-	return findings
+	return findings, errors.Join(errs...)
 }
 
 // processEnvFile reads and analyzes a .env file. .env is line-oriented
 // (KEY=VALUE per line) so per-line scanning attaches a line number to every
 // finding without losing detection coverage.
-func (p *EnvProbe) processEnvFile(ctx context.Context, filePath string) []models.Finding {
+func (p *EnvProbe) processEnvFile(ctx context.Context, filePath string) ([]models.Finding, error) {
 	return scanFileLines(ctx, filePath, p.Name(), p.detectorRegistry, 0)
 }

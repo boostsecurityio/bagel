@@ -83,6 +83,8 @@ type ScanResult struct {
 	Metadata Metadata  `json:"metadata"`
 	Host     HostInfo  `json:"host"`
 	Findings []Finding `json:"findings"`
+	// FailedProbes names the probes that did not check everything.
+	FailedProbes []string `json:"-"`
 }
 
 // Metadata contains scan metadata

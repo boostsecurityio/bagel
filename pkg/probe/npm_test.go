@@ -311,7 +311,8 @@ always-auth=true
 
 	// Process config file
 	ctx := context.Background()
-	findings := probe.processConfigFile(ctx, configPath)
+	findings, err := probe.processConfigFile(ctx, configPath)
+	require.NoError(t, err)
 
 	// Should find:
 	// 1. Insecure HTTP registry

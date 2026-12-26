@@ -4,6 +4,7 @@
 package probe
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -44,7 +45,8 @@ func TestScanFileLines_SmallFilesDoNotEachAllocateALineBuffer(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	for _, p := range paths {
-		scanFileLines(ctx, p, "test", registry, 0)
+		_, err := scanFileLines(ctx, p, "test", registry, 0)
+		require.NoError(t, err)
 	}
 	runtime.ReadMemStats(&after)
 
@@ -62,6 +64,7 @@ func TestScanReaderLines_MaxLineSize(t *testing.T) {
 		name      string
 		content   string
 		wantLines []int
+		wantErr   error
 	}{
 		{
 			name:      "line just under the limit is read whole",
@@ -72,6 +75,7 @@ func TestScanReaderLines_MaxLineSize(t *testing.T) {
 			name:      "line over the limit stops the scan",
 			content:   testPAT + "\n" + pad(maxLineSize+1) + "\n" + testPAT + "\n",
 			wantLines: []int{1},
+			wantErr:   bufio.ErrTooLong,
 		},
 	}
 
@@ -79,7 +83,8 @@ func TestScanReaderLines_MaxLineSize(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			findings := scanReaderLines(context.Background(), "test", strings.NewReader(tt.content), "test", registry, maxLineSize)
+			findings, err := scanReaderLines(context.Background(), "test", strings.NewReader(tt.content), "test", registry, maxLineSize)
+			require.ErrorIs(t, err, tt.wantErr)
 
 			lines := make([]int, len(findings))
 			for i, f := range findings {
@@ -107,7 +112,11 @@ func TestScanFileLines_ConcurrentScansKeepTheirOwnLines(t *testing.T) {
 	for range 4 {
 		for i, p := range paths {
 			wg.Go(func() {
-				findings := scanFileLines(context.Background(), p, "test", registry, 0)
+				findings, err := scanFileLines(context.Background(), p, "test", registry, 0)
+				if err != nil {
+					t.Error(err)
+					return
+				}
 				if assert.Len(t, findings, 1) {
 					assert.Equal(t, "file:"+p, findings[0].Path)
 					assert.Equal(t, i+1, findings[0].Metadata["line_number"])
@@ -125,7 +134,8 @@ func BenchmarkScanFileLines_SmallFiles(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		for _, p := range paths {
-			scanFileLines(ctx, p, "test", registry, 0)
+			_, err := scanFileLines(ctx, p, "test", registry, 0)
+			require.NoError(b, err)
 		}
 	}
 }
